@@ -49,7 +49,7 @@ PACKAGES = {
 
 
 def tag_exists_github(tag):
-    repo = os.environ.get("GITHUB_REPOSITORY", "mamba-org/micromamba-releases")
+    repo = os.environ.get("GITHUB_REPOSITORY", "conda-forge/micromamba-pixi-releases")
     url = f"https://api.github.com/repos/{repo}/git/ref/tags/{tag}"
     headers = {}
     if os.environ.get("GITHUB_TOKEN"):
