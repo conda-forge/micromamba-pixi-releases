@@ -8,6 +8,15 @@ import subprocess
 import argparse
 
 from packaging.version import Version
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
+
+# anaconda.org can be slow or flaky: retry transient failures and timeouts.
+session = requests.Session()
+session.mount("https://", HTTPAdapter(max_retries=Retry(
+    total=5, backoff_factor=2, status_forcelist=(429, 500, 502, 503, 504),
+)))
+TIMEOUT = (10, 60)  # (connect, read) seconds
 
 cache = {}
 
@@ -45,7 +54,7 @@ def tag_exists_github(tag):
     headers = {}
     if os.environ.get("GITHUB_TOKEN"):
         headers["Authorization"] = f"Bearer {os.environ['GITHUB_TOKEN']}"
-    r = requests.get(url, headers=headers, timeout=10)
+    r = session.get(url, headers=headers, timeout=TIMEOUT)
     if r.status_code == 404:
         return False
     r.raise_for_status()
@@ -68,7 +77,7 @@ def get_package(package, version, use_default_version):
     config = PACKAGES[package]
     url = f"https://api.anaconda.org/release/conda-forge/{package}/{version}"
     print("Getting Anaconda.org API")
-    r = requests.get(url, timeout=10)
+    r = session.get(url, timeout=TIMEOUT)
     r.raise_for_status()
 
     rj = r.json()
@@ -112,7 +121,7 @@ def get_package(package, version, use_default_version):
         dplat = d["attrs"]["subdir"]
 
         # fetch file and extract it
-        r = requests.get(f"https:{url}", timeout=10)
+        r = session.get(f"https:{url}", timeout=TIMEOUT)
         r.raise_for_status()
 
         path = Path(d["basename"])
