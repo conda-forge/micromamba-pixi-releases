@@ -2,6 +2,14 @@ name: "Fetch releases from Anaconda and publish them on GitHub"
 on: 
   workflow_dispatch:
     inputs:
+      package:
+        description: 'Package to fetch'
+        required: true
+        default: 'micromamba'
+        type: choice
+        options:
+          - micromamba
+          - pixi
       version:
         description: 'Version to fetch, optional and defaults to latest'
         required: false
@@ -12,6 +20,11 @@ on:
 jobs:
   fetch_release:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # On a manual run only fetch the requested package, otherwise fetch all of them.
+        package: ${{ github.event_name == 'workflow_dispatch' && fromJSON(format('["{0}"]', inputs.package)) || fromJSON('["micromamba", "pixi"]') }}
     steps:
     - uses: actions/checkout@v3
     - uses: mamba-org/setup-micromamba@v1
@@ -22,20 +35,22 @@ jobs:
     
     - shell: bash -l {0}
       id: fetch-release
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         python -m pip install packaging
-        python fetch_release.py ${{ github.event.inputs.version }}
+        python fetch_release.py --package ${{ matrix.package }} ${{ github.event.inputs.version }}
 
     - name: Release
       uses: softprops/action-gh-release@v2
-      if: steps.fetch-release.outputs.MICROMAMBA_NEW_VERSION == 'true'
+      if: steps.fetch-release.outputs.NEW_VERSION == 'true'
       with:
-        name: "micromamba ${{ steps.fetch-release.outputs.MICROMAMBA_VERSION }}"
-        prerelease: ${{ steps.fetch-release.outputs.MICROMAMBA_NEW_PRERELEASE == 'true' }}
-        make_latest: ${{ steps.fetch-release.outputs.MICROMAMBA_LATEST }}
+        name: "${{ matrix.package }} ${{ steps.fetch-release.outputs.VERSION }}"
+        prerelease: ${{ steps.fetch-release.outputs.NEW_PRERELEASE == 'true' }}
+        make_latest: ${{ steps.fetch-release.outputs.LATEST }}
         body: |
-          Release artifacts for micromamba ${{ steps.fetch-release.outputs.MICROMAMBA_VERSION }}, mirrored from conda-forge.
-          The full changelog can be found [here](https://github.com/mamba-org/mamba/releases).
-        tag_name: ${{ steps.fetch-release.outputs.MICROMAMBA_VERSION }}
+          Release artifacts for ${{ matrix.package }} ${{ steps.fetch-release.outputs.VERSION }}, mirrored from conda-forge.
+          The full changelog can be found [here](${{ matrix.package == 'pixi' && 'https://github.com/prefix-dev/pixi/releases' || 'https://github.com/mamba-org/mamba/releases' }}).
+        tag_name: ${{ steps.fetch-release.outputs.TAG }}
         files: |
           releases/*

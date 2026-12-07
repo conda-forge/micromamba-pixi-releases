@@ -22,3 +22,10 @@ With Powershell:
 ```powershell
 Invoke-Expression ((Invoke-WebRequest -Uri https://micro.mamba.pm/install.ps1).Content)
 ```
+
+### pixi
+
+This repository also mirrors the conda-forge builds of [pixi](https://github.com/prefix-dev/pixi).
+They are published as releases tagged `pixi-<version>-<build_number>`, with assets named
+`pixi-<subdir>` (plus `pixi-<subdir>.exe` on Windows), the original `.conda` package and `.sha256` checksums.
+pixi releases are never marked as the repository's "latest" release, so the micromamba install scripts above are unaffected.

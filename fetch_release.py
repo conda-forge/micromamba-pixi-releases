@@ -5,7 +5,7 @@ import rich
 from pathlib import Path
 import hashlib
 import subprocess
-import sys
+import argparse
 
 from packaging.version import Version
 
@@ -23,12 +23,33 @@ known_subdirs = {
 }
 
 
-def get_all_tags_github():
-    url = "https://api.github.com/repos/mamba-org/micromamba-releases/tags"
-    r = requests.get(url, timeout=10)
+# Per-package settings: tag prefix used for GitHub releases (micromamba keeps
+# its historical unprefixed tags) and whether a stable release may become the
+# repository's "latest" release. Only micromamba may, since install.sh and
+# install.ps1 download from releases/latest.
+PACKAGES = {
+    "micromamba": {
+        "tag_prefix": "",
+        "can_be_latest": lambda v: v.major == 2,
+    },
+    "pixi": {
+        "tag_prefix": "pixi-",
+        "can_be_latest": lambda v: False,
+    },
+}
+
+
+def tag_exists_github(tag):
+    repo = os.environ.get("GITHUB_REPOSITORY", "mamba-org/micromamba-releases")
+    url = f"https://api.github.com/repos/{repo}/git/ref/tags/{tag}"
+    headers = {}
+    if os.environ.get("GITHUB_TOKEN"):
+        headers["Authorization"] = f"Bearer {os.environ['GITHUB_TOKEN']}"
+    r = requests.get(url, headers=headers, timeout=10)
+    if r.status_code == 404:
+        return False
     r.raise_for_status()
-    tags = [t["name"] for t in r.json()]
-    return set(tags)
+    return True
 
 
 def extract_with_micromamba(archive, outdir):
@@ -43,9 +64,9 @@ def set_output(name, value):
             print(f"{name}={value}\n", file=fh)
 
 
-def get_micromamba(version, use_default_version):
-    url = f"https://api.anaconda.org/release/conda-forge/micromamba/{version}"
-    existing_tags = get_all_tags_github()
+def get_package(package, version, use_default_version):
+    config = PACKAGES[package]
+    url = f"https://api.anaconda.org/release/conda-forge/{package}/{version}"
     print("Getting Anaconda.org API")
     r = requests.get(url, timeout=10)
     r.raise_for_status()
@@ -67,16 +88,16 @@ def get_micromamba(version, use_default_version):
 
     if use_default_version and not is_stable:
         print(f"Skipping dev and pre releases version '{version}'")
-        set_output("MICROMAMBA_NEW_VERSION", "false")
+        set_output("NEW_VERSION", "false")
         return
 
     all_build = set([d["attrs"]["build_number"] for d in rj["distributions"]])
     build = max(all_build)
 
-    print(f"Existing versions: {existing_tags}")
-    if f"{version}-{build}" in existing_tags:
-        print("Tag already exists, skipping")
-        set_output("MICROMAMBA_NEW_VERSION", "false")
+    tag = f"{config['tag_prefix']}{version}-{build}"
+    if tag_exists_github(tag):
+        print(f"Tag {tag} already exists, skipping")
+        set_output("NEW_VERSION", "false")
         return
 
     for d in rj["distributions"]:
@@ -99,7 +120,9 @@ def get_micromamba(version, use_default_version):
             ext = ".tar.bz2"
         elif d["basename"].endswith(".conda"):
             ext = ".conda"
-        dlloc = Path(f"micromamba-{version}-{build_number}-{dplat}{ext}")
+        else:
+            raise ValueError(f"Unknown archive format: {d['basename']}")
+        dlloc = Path(f"{package}-{version}-{build_number}-{dplat}{ext}")
         with open(dlloc, "wb") as f:
             f.write(r.content)
 
@@ -112,34 +135,34 @@ def get_micromamba(version, use_default_version):
             raise Exception(f"checksum mismatch, expected {dsum} but was {dlsum}")
 
         # extract the file
-        extract_dir = Path(f"micromamba-{version}-{build_number}-{dplat}")
+        extract_dir = Path(f"{package}-{version}-{build_number}-{dplat}")
         extract_with_micromamba(dlloc, extract_dir)
 
         # move the file to the right place
         if dplat.startswith("win-"):
-            binary = extract_dir / "Library" / "bin" / "micromamba.exe"
+            binary = extract_dir / "Library" / "bin" / f"{package}.exe"
         else:
-            binary = extract_dir / "bin" / "micromamba"
+            binary = extract_dir / "bin" / package
 
         outdir = Path("releases")
         outdir.mkdir(exist_ok=True)
 
-        outfile = outdir / f"micromamba-{dplat}"
+        outfile = outdir / f"{package}-{dplat}"
         shutil.copyfile(binary, outfile)
 
         # On Windows, we need to add the .exe extension explicitly
         # so that the file is recognized as an executable.
         if dplat.startswith("win-"):
-            shutil.copyfile(binary, outdir / f"micromamba-{dplat}.exe")
+            shutil.copyfile(binary, outdir / f"{package}-{dplat}.exe")
 
-        shutil.copyfile(dlloc, outdir / f"micromamba-{dplat}{ext}")
+        shutil.copyfile(dlloc, outdir / f"{package}-{dplat}{ext}")
 
         # compute the sha256
         sha256 = hashlib.sha256()
-        with open(outdir / f"micromamba-{dplat}", "rb") as f:
+        with open(outdir / f"{package}-{dplat}", "rb") as f:
             sha256.update(f.read())
 
-        with open(outdir / f"micromamba-{dplat}{ext}.sha256", "w") as f:
+        with open(outdir / f"{package}-{dplat}{ext}.sha256", "w") as f:
             f.write(sha256.hexdigest())
 
         print(sha256.hexdigest())
@@ -147,22 +170,27 @@ def get_micromamba(version, use_default_version):
         with open(shafile, "w") as f:
             f.write(sha256.hexdigest())
 
-    if is_stable:
-        set_output("MICROMAMBA_NEW_PRERELEASE", "false")
-    else:
-        set_output("MICROMAMBA_NEW_PRERELEASE", "true")
+    set_output("NEW_PRERELEASE", "false" if is_stable else "true")
 
-    if is_stable and v.major == 2:
-        set_output("MICROMAMBA_LATEST", "true")
+    if is_stable and config["can_be_latest"](v):
+        set_output("LATEST", "true")
     else:
-        set_output("MICROMAMBA_LATEST", "false")
+        set_output("LATEST", "false")
 
-    set_output("MICROMAMBA_NEW_VERSION", "true")
-    set_output("MICROMAMBA_VERSION", f"{version}-{build_number}")
+    set_output("NEW_VERSION", "true")
+    set_output("VERSION", f"{version}-{build}")
+    set_output("TAG", tag)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1:
-        get_micromamba(sys.argv[1], False)
+    parser = argparse.ArgumentParser(
+        description="Mirror a conda-forge release as GitHub release artifacts"
+    )
+    parser.add_argument("version", nargs="?", default=None,
+                        help="Version to fetch, defaults to the latest stable one")
+    parser.add_argument("--package", choices=sorted(PACKAGES), default="micromamba")
+    args = parser.parse_args()
+    if args.version:
+        get_package(args.package, args.version, False)
     else:
-        get_micromamba("latest", True)
+        get_package(args.package, "latest", True)
