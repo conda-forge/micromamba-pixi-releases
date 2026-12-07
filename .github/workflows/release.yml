@@ -17,6 +17,9 @@ on:
   schedule:
     - cron: 0 */6 * * *
 
+permissions:
+  contents: write
+
 jobs:
   fetch_release:
     runs-on: ubuntu-latest
