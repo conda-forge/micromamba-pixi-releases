@@ -1,4 +1,4 @@
-# micromamba - grab your release here!
+# INTERNAL conda-forge usage only: pixi / micromamba - grab your release here!
 
 This repository is used to distribute release builds of `micromamba`, the fast package manager for conda packages!
 micromamba is a single-file executable that is statically linked and can be dropped anywhere on the operating to get started with powerful package management and virtual environments.
